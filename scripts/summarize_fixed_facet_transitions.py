@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stream matched fixed-facet events into adjacent-tilt gained/lost summaries.
+"""Stream matched fixed-facet events into paired-tilt gained/lost summaries.
 
 For a lost event, physical-angle histograms use the last valid (lower-tilt)
 row.  For a gained event they use the newly valid (higher-tilt) row.  The
@@ -46,6 +46,24 @@ def bool_triggered(series):
     return series.astype(str).str.lower().eq("true")
 
 
+def parse_tilt_pairs(value):
+    """Parse `0:10,5:20`; omitted means consecutive recorded tilts."""
+    if value is None:
+        return None
+    pairs = []
+    for token in value.split(","):
+        pieces = token.strip().split(":")
+        if len(pieces) != 2:
+            raise ValueError("--tilt-pairs must use FROM:TO pairs, e.g. 0:10,5:20")
+        lo, hi = map(float, pieces)
+        if not lo < hi:
+            raise ValueError(f"tilt pair must satisfy FROM < TO; got {token!r}")
+        pairs.append((lo, hi))
+    if not pairs:
+        raise ValueError("--tilt-pairs cannot be empty")
+    return list(dict.fromkeys(pairs))
+
+
 def score(event_id, key):
     """Stable 64-bit mixing for deterministic representative-event sampling."""
     key_value = 0
@@ -89,9 +107,12 @@ def main():
                         default="data/terrain_diagnostics/fixed_facet_slope_step1_transitions")
     parser.add_argument("--chunksize", type=int, default=200_000)
     parser.add_argument("--examples-per-category", type=int, default=24)
+    parser.add_argument("--tilt-pairs",
+                        help="comma-separated FROM:TO tilt pairs; default compares consecutive tilts")
     args = parser.parse_args()
     if args.chunksize <= 0 or args.examples_per_category <= 0:
         raise ValueError("--chunksize and --examples-per-category must be positive")
+    requested_pairs = parse_tilt_pairs(args.tilt_pairs)
 
     usecols = [
         "event_id", "route", "facet_tilt_deg", "facet_aspect_deg", "lpda_theta0_deg",
@@ -120,7 +141,12 @@ def main():
         frame["triggered_bool"] = bool_triggered(frame.triggered)
         tilts = sorted(frame.facet_tilt_deg.unique())
         join_columns = ["event_id", "route", "lpda_theta0_deg"]
-        for lo, hi in zip(tilts, tilts[1:]):
+        pairs = requested_pairs or list(zip(tilts, tilts[1:]))
+        for lo, hi in pairs:
+            if not any(np.isclose(tilts, lo)) or not any(np.isclose(tilts, hi)):
+                raise ValueError(
+                    f"requested tilt pair {lo:g}:{hi:g} is absent from the input tilts {tilts}"
+                )
             previous = frame[np.isclose(frame.facet_tilt_deg, lo)]
             current = frame[np.isclose(frame.facet_tilt_deg, hi)]
             paired = previous.merge(current, on=join_columns, suffixes=("_previous", "_next"),
@@ -198,7 +224,10 @@ def main():
                 "bin_left_deg": left, "bin_right_deg": right, "count": int(value),
             })
     hist_path = prefix.with_name(prefix.name + "_histograms.csv")
-    pd.DataFrame(histogram_rows).to_csv(hist_path, index=False)
+    pd.DataFrame(histogram_rows, columns=[
+        "route", "lpda_theta0_deg", "selection", "tilt_from_deg", "tilt_to_deg", "change",
+        "field", "bin_left_deg", "bin_right_deg", "count",
+    ]).to_csv(hist_path, index=False)
 
     transition_rows = []
     for key, count in sorted(transitions.items()):
@@ -208,7 +237,9 @@ def main():
             "tilt_from_deg": lo, "tilt_to_deg": hi, "change": change, "count": count,
         })
     transition_path = prefix.with_name(prefix.name + "_counts.csv")
-    pd.DataFrame(transition_rows).to_csv(transition_path, index=False)
+    pd.DataFrame(transition_rows, columns=[
+        "route", "lpda_theta0_deg", "selection", "tilt_from_deg", "tilt_to_deg", "change", "count",
+    ]).to_csv(transition_path, index=False)
 
     failure_rows = []
     for (key, status), count in sorted(failures.items()):
@@ -219,7 +250,10 @@ def main():
             "opposite_endpoint_status": status, "count": count,
         })
     failure_path = prefix.with_name(prefix.name + "_failure_statuses.csv")
-    pd.DataFrame(failure_rows).to_csv(failure_path, index=False)
+    pd.DataFrame(failure_rows, columns=[
+        "route", "lpda_theta0_deg", "selection", "tilt_from_deg", "tilt_to_deg", "change",
+        "opposite_endpoint_status", "count",
+    ]).to_csv(failure_path, index=False)
 
     example_rows = []
     for records in examples.values():
