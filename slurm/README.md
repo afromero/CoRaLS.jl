@@ -5,7 +5,7 @@ shell script chooses the variable for each task, and the Julia script prints a
 CSV-like rate table to the task's standard output.
 
 Before the first submission on OSC, put this branch on the cluster, select
-Julia 1.11 (the exact OSC module name may vary), instantiate the project, and
+Julia 1.11.3 (the exact OSC module name may vary), instantiate the project, and
 create the log directories from the project root:
 
 ```bash

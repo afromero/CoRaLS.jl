@@ -87,7 +87,7 @@ corals_osc_activate() {
         return 2
     fi
 
-    module load julia/1.11 python/3.12 || return
+    module load julia/1.11.3 python/3.12 || return
 
     export CORALS_PROJECT_DIR="$project_dir"
     export CORALS_JULIA_DEPOT="${CORALS_JULIA_DEPOT:-${_corals_osc_worktree_root}/julia_depot}"
