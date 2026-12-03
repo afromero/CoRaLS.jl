@@ -19,6 +19,11 @@
 #   --output-dir PATH  Isolated directory for all products
 #   --tilts LIST       Comma-separated facet tilts in degrees
 #   --theta0s LIST     Comma-separated LPDA boresights in degrees
+#   --seed N           Random seed for the paired candidate draw
+#   --gzip              Write events.csv.gz instead of events.csv (lossless)
+#   --transition-tilt-pairs LIST
+#                       Optional FROM:TO comparisons for gained/lost products,
+#                       e.g. 0:10 or 0:5,5:10.  Default is adjacent tilts.
 #   --julia PATH       Julia executable
 #   --write-batch-events N
 #                       Candidate events retained before appending CSV rows
@@ -47,7 +52,10 @@ ntrials=500000
 output_dir="data/terrain_diagnostics/fixed_facet_0to10_1deg"
 tilts="0,1,2,3,4,5,6,7,8,9,10"
 theta0s="-48"
-julia_bin="${JULIA_BIN:-/home/machtay/julia-1.11.9/bin/julia}"
+seed=20261109
+gzip=false
+transition_tilt_pairs=""
+julia_bin="${JULIA_BIN:-julia}"
 write_batch_events=5000
 skip_plots=false
 skip_simulation=false
@@ -66,6 +74,12 @@ while [[ $# -gt 0 ]]; do
             tilts="$2"; shift 2 ;;
         --theta0s)
             theta0s="$2"; shift 2 ;;
+        --seed)
+            seed="$2"; shift 2 ;;
+        --gzip)
+            gzip=true; shift ;;
+        --transition-tilt-pairs)
+            transition_tilt_pairs="$2"; shift 2 ;;
         --julia)
             julia_bin="$2"; shift 2 ;;
         --write-batch-events)
@@ -87,17 +101,23 @@ if [[ ! "$ntrials" =~ ^[1-9][0-9]*$ ]]; then
     echo "--ntrials must be a positive integer; got '$ntrials'" >&2
     exit 2
 fi
+if [[ ! "$seed" =~ ^[0-9]+$ ]]; then
+    echo "--seed must be a non-negative integer; got '$seed'" >&2
+    exit 2
+fi
 if [[ ! "$write_batch_events" =~ ^[1-9][0-9]*$ ]]; then
     echo "--write-batch-events must be a positive integer; got '$write_batch_events'" >&2
     exit 2
 fi
-if [[ ! -x "$julia_bin" ]]; then
+if ! command -v "$julia_bin" >/dev/null 2>&1; then
     echo "Julia executable not found: $julia_bin" >&2
     echo "Pass --julia PATH or set JULIA_BIN=PATH." >&2
     exit 2
 fi
+julia_bin="$(command -v "$julia_bin")"
 
 events="$output_dir/events.csv"
+[[ "$gzip" == true ]] && events="$output_dir/events.csv.gz"
 histograms="$output_dir/histograms.csv"
 pairing="$output_dir/histograms_pairing_counts.csv"
 transitions_prefix="$output_dir/transitions"
@@ -116,12 +136,16 @@ if [[ "$skip_simulation" == false ]]; then
         echo "Choose another --output-dir, move the file, or use --skip-simulation." >&2
         exit 1
     fi
-    "$julia_bin" --project=. scripts/record_fixed_facet_slope_step1.jl \
-        --ntrials "$ntrials" \
-        --facet-tilts "$tilts" \
-        --theta0s "$theta0s" \
-        --write-batch-events "$write_batch_events" \
+    record_arguments=(
+        --ntrials "$ntrials"
+        --facet-tilts "$tilts"
+        --theta0s "$theta0s"
+        --seed "$seed"
+        --write-batch-events "$write_batch_events"
         --output "$events"
+    )
+    [[ "$gzip" == true ]] && record_arguments+=(--gzip)
+    "$julia_bin" --project=. scripts/record_fixed_facet_slope_step1.jl "${record_arguments[@]}"
 elif [[ ! -f "$events" ]]; then
     echo "--skip-simulation requires an existing event table: $events" >&2
     exit 1
@@ -131,9 +155,11 @@ python3 scripts/summarize_fixed_facet_slope_step1.py \
     --input "$events" \
     --output "$histograms"
 
-python3 scripts/summarize_fixed_facet_transitions.py \
-    --input "$events" \
-    --output-prefix "$transitions_prefix"
+transition_arguments=(--input "$events" --output-prefix "$transitions_prefix")
+if [[ -n "$transition_tilt_pairs" ]]; then
+    transition_arguments+=(--tilt-pairs "$transition_tilt_pairs")
+fi
+python3 scripts/summarize_fixed_facet_transitions.py "${transition_arguments[@]}"
 
 if [[ "$skip_plots" == false ]]; then
     python3 scripts/plot_fixed_facet_slope_step1.py \
@@ -145,7 +171,7 @@ if [[ "$skip_plots" == false ]]; then
         --grid-cols 3
 
     # Render both paths.  Each route has valid-scalar and LPDA-triggered grids for
-    # every adjacent tilt pair, with lost events in red and gained events in green.
+    # every selected tilt pair, with lost events in red and gained events in green.
     for route in direct reflected; do
         python3 scripts/plot_fixed_facet_transitions.py \
             --input "${transitions_prefix}_histograms.csv" \
@@ -160,5 +186,5 @@ fi
 echo
 echo "Complete.  Raw events: $events"
 echo "Compact all-tilt cache: $histograms"
-echo "Compact adjacent-transition cache: ${transitions_prefix}_histograms.csv"
+echo "Compact gained/lost transition cache: ${transitions_prefix}_histograms.csv"
 echo "Figures: $figures"

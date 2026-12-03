@@ -40,6 +40,7 @@ Usage: julia --project=. scripts/record_fixed_facet_slope_step1.jl [options]
   --facet-aspect D     optional fixed aspect relative to the payload; omit for one
                         shared isotropic azimuth draw per event
   --seed N             random seed (default: $DEFAULT_SEED)
+  --gzip               write a gzip-compressed CSV; --output must end in .gz
   --write-batch-events N
                        number of paired candidate events buffered before appending
                        CSV rows (default: $DEFAULT_WRITE_BATCH_EVENTS)
@@ -52,12 +53,17 @@ function options(arguments)
         :ntrials=>DEFAULT_TRIALS, :energy=>DEFAULT_ENERGY, :region=>DEFAULT_REGION,
         :tilts=>collect(DEFAULT_TILTS), :theta0s=>collect(DEFAULT_THETA0S),
         :facet_aspect=>nothing, :seed=>DEFAULT_SEED, :output=>DEFAULT_OUTPUT,
-        :write_batch_events=>DEFAULT_WRITE_BATCH_EVENTS,
+        :write_batch_events=>DEFAULT_WRITE_BATCH_EVENTS, :gzip=>false,
     )
     i = 1
     while i <= length(arguments)
         arg = arguments[i]
         arg == "--help" && (usage(); exit(0))
+        if arg == "--gzip"
+            cfg[:gzip] = true
+            i += 1
+            continue
+        end
         arg in ("--ntrials", "--energy-eev", "--region", "--facet-tilts", "--theta0s",
             "--facet-aspect", "--seed", "--write-batch-events", "--output") || error("unknown option: $arg")
         i == length(arguments) && error("$arg requires a value")
@@ -86,9 +92,11 @@ function options(arguments)
 end
 
 """Append buffered rows while retaining event-major CSV ordering."""
-function flush_rows!(rows, output, has_written)
+function flush_rows!(rows, output, has_written; gzip=false)
     isempty(rows) && return has_written
-    CSV.write(output, DataFrame(rows); append=has_written, writeheader=!has_written)
+    # Each batch is a valid gzip member.  Concatenated gzip members are part of
+    # the format and are transparently read by pandas / Python gzip readers.
+    CSV.write(output, DataFrame(rows); append=has_written, writeheader=!has_written, compress=gzip)
     empty!(rows)
     return true
 end
@@ -164,6 +172,8 @@ function main()
     println("Fixed-facet paired diagnostic: $(cfg[:ntrials]) shared candidates; tilts=$(join(cfg[:tilts], ','))°; routes=direct,R")
     output = abspath(cfg[:output])
     ispath(output) && error("output already exists: $output")
+    cfg[:gzip] && !endswith(lowercase(output), ".gz") &&
+        error("--gzip requires an --output path ending in .gz so downstream readers can infer compression")
     mkpath(dirname(output))
 
     # Use an independent RNG for facet aspects.  Candidate draws therefore
@@ -193,11 +203,11 @@ function main()
             end
         end
         if event_id % cfg[:write_batch_events] == 0
-            has_written = flush_rows!(rows, output, has_written)
+            has_written = flush_rows!(rows, output, has_written; gzip=cfg[:gzip])
             println("  recorded $event_id / $(cfg[:ntrials]) candidates")
         end
     end
-    flush_rows!(rows, output, has_written)
+    flush_rows!(rows, output, has_written; gzip=cfg[:gzip])
     println("Wrote $output")
 end
 

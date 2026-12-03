@@ -28,6 +28,7 @@
 #   MORPH_TILTS         comma-separated degrees (default 0,...,10)
 #   MORPH_THETA0S       comma-separated LPDA boresights (default -48)
 #   MORPH_WRITE_BATCH   candidates per CSV flush (default 5000)
+#   MORPH_GZIP          true/1 writes a lossless events.csv.gz instead of events.csv
 #   MORPH_SKIP_PLOTS    true/1 to skip matplotlib figures after summaries
 #   JULIA_BIN           Julia executable (default julia from module/PATH)
 
@@ -42,6 +43,7 @@ MORPH_OUTPUT_DIR="${MORPH_OUTPUT_DIR:-data/terrain_diagnostics/fixed_facet_0to10
 MORPH_TILTS="${MORPH_TILTS:-0,1,2,3,4,5,6,7,8,9,10}"
 MORPH_THETA0S="${MORPH_THETA0S:--48}"
 MORPH_WRITE_BATCH="${MORPH_WRITE_BATCH:-5000}"
+MORPH_GZIP="${MORPH_GZIP:-false}"
 MORPH_SKIP_PLOTS="${MORPH_SKIP_PLOTS:-false}"
 
 # Ensure compute-node batch shells have the tools needed by the Julia recorder
@@ -51,7 +53,7 @@ if ! type module >/dev/null 2>&1 && [[ -f /etc/profile.d/modules.sh ]]; then
     source /etc/profile.d/modules.sh
 fi
 if type module >/dev/null 2>&1; then
-    [[ -n "${JULIA_BIN:-}" ]] || module load julia/1.11
+    [[ -n "${JULIA_BIN:-}" ]] || module load julia/1.11.3
     module load python/3.12
 fi
 JULIA_BIN="${JULIA_BIN:-julia}"
@@ -62,7 +64,7 @@ JULIA_BIN="${JULIA_BIN:-julia}"
 }
 command -v "$JULIA_BIN" >/dev/null 2>&1 || {
     echo "Julia executable not found: $JULIA_BIN" >&2
-    echo "Load julia/1.11, or submit with JULIA_BIN=/full/path/to/julia." >&2
+    echo "Load julia/1.11.3, or submit with JULIA_BIN=/full/path/to/julia." >&2
     exit 2
 }
 command -v python3 >/dev/null 2>&1 || {
@@ -93,6 +95,14 @@ case "${MORPH_SKIP_PLOTS,,}" in
     0|false|no) ;;
     *)
         echo "MORPH_SKIP_PLOTS must be true/false (or 1/0); got '$MORPH_SKIP_PLOTS'." >&2
+        exit 2
+        ;;
+esac
+case "${MORPH_GZIP,,}" in
+    1|true|yes) run_arguments+=(--gzip) ;;
+    0|false|no) ;;
+    *)
+        echo "MORPH_GZIP must be true/false (or 1/0); got '$MORPH_GZIP'." >&2
         exit 2
         ;;
 esac

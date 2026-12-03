@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot gained/lost adjacent-tilt distributions from the compact transition cache."""
+"""Plot gained/lost paired-tilt distributions from the compact transition cache."""
 
 import argparse
 from pathlib import Path
@@ -35,6 +35,21 @@ def draw(axis, panel, change, color, label, normalization):
     axis.stairs(count, edges, color=color, fill=True, alpha=0.13)
 
 
+def populate_axis(axis, field_panel, field, value_range, label, row, normalization):
+    """Draw one lost/gained physical variable, with consistent axis treatment."""
+    draw(axis, field_panel, "lost", "#de2d26",
+         fr"lost: evaluated at {row.tilt_from_deg:g}°", normalization)
+    draw(axis, field_panel, "gained", "#2ca25f",
+         fr"gained: evaluated at {row.tilt_to_deg:g}°", normalization)
+    axis.set(title=label, xlabel=label,
+             ylabel=("Normalized density [deg$^{-1}$]" if normalization == "density"
+                    else "Event count per angle bin"),
+             xlim=value_range)
+    axis.grid(alpha=0.25)
+    if field == "theta_r":
+        axis.axvline(90, color="0.25", linestyle=":", linewidth=1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input",
@@ -44,6 +59,8 @@ def main():
     parser.add_argument("--route", choices=("direct", "reflected"), action="append")
     parser.add_argument("--selection", choices=("valid", "triggered"), action="append")
     parser.add_argument("--grid-cols", type=int, default=3)
+    parser.add_argument("--individual", action="store_true",
+                        help="also write a larger, separate figure for every 1D variable")
     args = parser.parse_args()
     if args.grid_cols <= 0:
         raise ValueError("--grid-cols must be positive")
@@ -76,17 +93,7 @@ def main():
                                     squeeze=False)
         for axis, (field, value_range, label) in zip(axes.ravel(), FIELDS):
             field_panel = panel[panel.field == field]
-            draw(axis, field_panel, "lost", "#de2d26",
-                 fr"lost: evaluated at {row.tilt_from_deg:g}°", args.normalization)
-            draw(axis, field_panel, "gained", "#2ca25f",
-                 fr"gained: evaluated at {row.tilt_to_deg:g}°", args.normalization)
-            axis.set(title=label, xlabel=label,
-                     ylabel=("Normalized density [deg$^{-1}$]" if args.normalization == "density"
-                             else "Event count per angle bin"),
-                     xlim=value_range)
-            axis.grid(alpha=0.25)
-            if field == "theta_r":
-                axis.axvline(90, color="0.25", linestyle=":", linewidth=1)
+            populate_axis(axis, field_panel, field, value_range, label, row, args.normalization)
         for axis in axes.ravel()[len(FIELDS):]:
             axis.set_visible(False)
         handles, labels = axes[0, 0].get_legend_handles_labels()
@@ -105,6 +112,32 @@ def main():
         figure.savefig(output, dpi=180)
         plt.close(figure)
         print(f"Wrote {output}")
+
+        if not args.individual:
+            continue
+        individual_dir = output_dir / "individual"
+        individual_dir.mkdir(parents=True, exist_ok=True)
+        for field, value_range, label in FIELDS:
+            field_panel = panel[panel.field == field]
+            if field_panel.empty:
+                continue
+            individual, axis = plt.subplots(figsize=(8.8, 6.0), constrained_layout=True)
+            populate_axis(axis, field_panel, field, value_range, label, row, args.normalization)
+            handles, labels = axis.get_legend_handles_labels()
+            if handles:
+                axis.legend(handles, labels, fontsize=10, loc="best")
+            individual.suptitle(
+                f"{row.route} · {row.selection} · facet tilt {row.tilt_from_deg:g}° → {row.tilt_to_deg:g}°\n"
+                "Lost coordinates use the last passing state; gained coordinates use the first passing state.",
+                fontsize=12,
+            )
+            individual_output = individual_dir / (
+                f"fixed_facet_transition_{row.route}_{row.selection}_{theta_token}_"
+                f"{row.tilt_from_deg:g}_to_{row.tilt_to_deg:g}_{field}_{args.normalization}.png"
+            )
+            individual.savefig(individual_output, dpi=200)
+            plt.close(individual)
+            print(f"Wrote {individual_output}")
 
 
 if __name__ == "__main__":
